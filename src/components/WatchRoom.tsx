@@ -85,6 +85,12 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
           router.replace('/');
         }
       })
+      .on('broadcast', { event: 'ROOM_CLOSE' }, () => {
+        if (hostId !== userId) {
+          alert('Xona egasi xonani yopdi.');
+          router.replace('/');
+        }
+      })
       .on('broadcast', { event: 'ROOM_MUTE' }, ({ payload }) => {
         if (payload.target === userId) {
           hostMutedRef.current = payload.muted !== false;
@@ -218,12 +224,34 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
     broadcastVideo('CHANGE_URL', url);
   };
 
-  const leaveRoom = () => {
+  const leaveRoom = async () => {
+    if (hostId === userId) {
+      await channelRef.current?.send({
+        type: 'broadcast',
+        event: 'ROOM_CLOSE',
+        payload: { sender: userId, roomCode },
+      });
+
+      if (isSupabaseConfigured && supabase) {
+        await supabase
+          .from('cinema_rooms')
+          .delete()
+          .eq('room_code', roomCode)
+          .eq('host_id', userId);
+      } else {
+        const saved = JSON.parse(localStorage.getItem('cyber-cinema-rooms') || '[]') as Array<{ room_code: string }>;
+        localStorage.setItem(
+          'cyber-cinema-rooms',
+          JSON.stringify(saved.filter((room) => room.room_code !== roomCode)),
+        );
+      }
+    }
+
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
     Object.values(peersRef.current).forEach((peer) => peer.close());
     peersRef.current = {};
-    channelRef.current?.untrack();
+    await channelRef.current?.untrack();
     router.replace('/');
   };
 

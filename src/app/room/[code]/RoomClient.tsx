@@ -46,17 +46,8 @@ export default function RoomClient({ params }: { params: Promise<{ code: string 
         }
       }
 
-      setRoom(found || { room_code: roomCode, title: 'Cyber Kinozali', host_id: user.id, host_name: user.name, is_private: false, video_url: '' });
+      setRoom(found);
       setLoading(false);
-
-      if (!found) {
-        if (isSupabaseConfigured && supabase) {
-          await supabase.from('cinema_rooms').insert({ room_code: roomCode, title: 'Cyber Kinozali', host_id: user.id, host_name: user.name, is_private: false });
-        } else {
-          const saved = JSON.parse(localStorage.getItem('cyber-cinema-rooms') || '[]');
-          localStorage.setItem('cyber-cinema-rooms', JSON.stringify([{ room_code: roomCode, title: 'Cyber Kinozali', host_id: user.id, host_name: user.name, is_private: false, id: crypto.randomUUID() }, ...saved]));
-        }
-      }
     };
 
     loadRoom();
@@ -72,6 +63,19 @@ export default function RoomClient({ params }: { params: Promise<{ code: string 
 
   if (loading) {
     return <main className="app-shell grid min-h-dvh place-items-center"><div className="text-center"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-cyan-400 border-r-transparent" /><p className="eyebrow">Xona ulanmoqda</p></div></main>;
+  }
+
+  if (!room) {
+    return (
+      <main className="app-shell grid min-h-dvh place-items-center px-4">
+        <div className="hud-panel w-full max-w-sm p-6 text-center">
+          <p className="eyebrow">Xona yopilgan</p>
+          <h1 className="mt-2 text-xl font-bold">{roomCode}</h1>
+          <p className="mt-2 text-sm text-slate-500">Bu xona mavjud emas yoki egasi tomonidan yopilgan.</p>
+          <button onClick={() => window.location.assign('/')} className="primary-button mt-5 w-full">Lobbyga qaytish</button>
+        </div>
+      </main>
+    );
   }
 
   return <WatchRoom roomCode={roomCode} userId={identity.id} userName={identity.name} hostId={room?.host_id || ''} initialVideoUrl={room?.video_url || ''} />;
