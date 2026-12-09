@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { ChevronDown, LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Send, Share2, UserMinus, VolumeX, Users } from 'lucide-react';
+import { ChevronDown, LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Send, Share2, UserMinus, Volume2, VolumeX, Users } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import MovieSearchModal from './MovieSearchModal';
 import { useRouter } from 'next/navigation';
@@ -33,9 +33,11 @@ interface Props {
   photoUrl?: string;
   hostId: string;
   initialVideoUrl?: string;
+  initialTime?: number;
+  initialIsPlaying?: boolean;
 }
 
-export default function WatchRoom({ roomCode, userId, userName, userNameHandle, photoUrl, hostId, initialVideoUrl = '' }: Props) {
+export default function WatchRoom({ roomCode, userId, userName, userNameHandle, photoUrl, hostId, initialVideoUrl = '', initialTime = 0, initialIsPlaying = false }: Props) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const channelRef = useRef<any>(null);
@@ -56,6 +58,8 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [chatText, setChatText] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [needsPlaybackGesture, setNeedsPlaybackGesture] = useState(false);
+  const [playerMuted, setPlayerMuted] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -63,14 +67,35 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
     const streamSrc = `/api/stream?url=${encodeURIComponent(videoUrl)}&referer=${encodeURIComponent(videoReferer)}`;
 
     if (videoUrl.includes('.m3u8') && Hls.isSupported()) {
-      const hls = new Hls();
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        autoStartLoad: true,
+        maxBufferLength: 20,
+        backBufferLength: 30,
+        maxMaxBufferLength: 40,
+        fragLoadingTimeOut: 20000,
+      });
       hls.loadSource(streamSrc);
       hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (initialIsPlaying) {
+          video.currentTime = initialTime;
+          video.play().catch(() => setNeedsPlaybackGesture(true));
+        }
+      });
       return () => hls.destroy();
     }
 
     video.src = streamSrc;
-  }, [videoUrl, videoReferer]);
+    video.load();
+    if (initialTime > 0) {
+      video.currentTime = initialTime;
+    }
+    if (initialIsPlaying) {
+      video.play().catch(() => setNeedsPlaybackGesture(true));
+    }
+  }, [videoUrl, videoReferer, initialTime, initialIsPlaying]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -105,7 +130,9 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
         remoteAction.current = true;
         if (payload.url && payload.url !== videoUrl) setVideoUrl(payload.url);
         if (Math.abs(video.currentTime - payload.time) > 1.5) video.currentTime = payload.time;
-        if (payload.action === 'PLAY') video.play().catch(() => undefined);
+        if (payload.action === 'PLAY') {
+          video.play().catch(() => setNeedsPlaybackGesture(true));
+        }
         if (payload.action === 'PAUSE') video.pause();
         setTimeout(() => { remoteAction.current = false; }, 300);
       })
@@ -166,10 +193,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
   }, [roomCode, userId, userName]);
 
   const broadcastVideo = async (action: 'PLAY' | 'PAUSE' | 'SEEK' | 'CHANGE_URL', customUrl?: string) => {
-    if (hostId !== userId) {
-      alert('Kinoni faqat xona egasi boshqarishi mumkin.');
-      return;
-    }
+    if (hostId !== userId) return;
     if (remoteAction.current) return;
     const video = videoRef.current;
     const targetUrl = customUrl || videoUrl;
@@ -261,6 +285,23 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
       channelRef.current?.track({ userId, userName, isMicOn: false });
       if (videoRef.current) videoRef.current.volume = 1;
     }
+  };
+
+  const togglePlayerMuted = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const nextMuted = !video.muted;
+    video.muted = nextMuted;
+    setPlayerMuted(nextMuted);
+  };
+
+  const startPlaybackGesture = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = false;
+    setPlayerMuted(false);
+    video.play().catch(() => undefined);
+    setNeedsPlaybackGesture(false);
   };
 
   const setMovie = async (url: string) => {
@@ -390,7 +431,36 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
       )}
 
       <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-cyan-400/20 bg-black shadow-[0_18px_60px_rgba(6,182,212,.10)]">
-        {videoUrl ? <video ref={videoRef} controls={hostId === userId} playsInline onError={() => alert('Video oqimi ochilmadi. Havola Referer/CORS bilan cheklangan bo‘lishi mumkin.')} onPlay={() => broadcastVideo('PLAY')} onPause={() => broadcastVideo('PAUSE')} onSeeked={() => broadcastVideo('SEEK')} className="h-full w-full object-contain" /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
+        {videoUrl ? (
+          <>
+            <video
+              ref={videoRef}
+              controls={hostId === userId}
+              playsInline
+              preload="metadata"
+              onError={() => setNeedsPlaybackGesture(true)}
+              onPlay={() => broadcastVideo('PLAY')}
+              onPause={() => broadcastVideo('PAUSE')}
+              onSeeked={() => broadcastVideo('SEEK')}
+              className="h-full w-full object-contain"
+            />
+            <button
+              onClick={togglePlayerMuted}
+              className="absolute left-2 bottom-2 z-20 grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-black/70 text-white backdrop-blur"
+              aria-label={playerMuted ? 'Ovozni yoqish' : 'Ovozni o‘chirish'}
+            >
+              {playerMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            {needsPlaybackGesture && hostId !== userId && (
+              <button
+                onClick={startPlaybackGesture}
+                className="absolute inset-0 z-10 m-auto h-12 rounded-full border border-cyan-300/40 bg-black/80 px-5 text-sm font-bold text-cyan-300 backdrop-blur"
+              >
+                Kino ovozi bilan boshlash
+              </button>
+            )}
+          </>
+        ) : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
       </div>
 
       <div className="hud-panel flex min-h-[220px] flex-col gap-3 p-3">

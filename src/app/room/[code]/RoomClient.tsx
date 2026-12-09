@@ -13,6 +13,8 @@ interface RoomData {
   is_private: boolean;
   password?: string;
   video_url?: string;
+  current_time_sec?: number;
+  is_playing?: boolean;
 }
 
 export default function RoomClient({ params }: { params: Promise<{ code: string }> }) {
@@ -87,6 +89,8 @@ export default function RoomClient({ params }: { params: Promise<{ code: string 
       photoUrl={identity.photoUrl}
       hostId={room?.host_id || ''}
       initialVideoUrl={room?.video_url || ''}
+      initialTime={room?.current_time_sec || 0}
+      initialIsPlaying={room?.is_playing || false}
     />
   );
 }
