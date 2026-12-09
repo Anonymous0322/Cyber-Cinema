@@ -12,6 +12,7 @@ interface ChatMessage {
   senderId: string;
   senderName: string;
   senderHandle?: string;
+  senderPhotoUrl?: string;
   text: string;
   createdAt: number;
 }
@@ -116,6 +117,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
           senderId: payload.sender,
           senderName: payload.senderName,
           senderHandle: payload.senderHandle,
+          senderPhotoUrl: payload.senderPhotoUrl,
           text: String(payload.text).slice(0, 280),
           createdAt: payload.createdAt || Date.now(),
         }]);
@@ -296,6 +298,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
       senderId: userId,
       senderName: userName,
       senderHandle: userNameHandle,
+      senderPhotoUrl: photoUrl,
       text: text.slice(0, 280),
       createdAt: Date.now(),
     };
@@ -304,7 +307,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
     channelRef.current?.send({
       type: 'broadcast',
       event: 'ROOM_CHAT',
-      payload: { sender: userId, senderName: userName, senderHandle: userNameHandle, text: message.text, createdAt: message.createdAt },
+      payload: { sender: userId, senderName: userName, senderHandle: userNameHandle, senderPhotoUrl: photoUrl, text: message.text, createdAt: message.createdAt },
     });
     setChatText('');
   };
@@ -380,14 +383,30 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
         <div className="min-h-[120px] flex-1 overflow-y-auto rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2">
           {chatMessages.length === 0 ? (
             <p className="py-10 text-center text-xs text-slate-500">Xona chati. Birinchi xabaringizni yozing.</p>
-          ) : chatMessages.map((message) => (
-            <div key={message.id} className={`mb-2 flex ${message.senderId === userId ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${message.senderId === userId ? 'bg-cyan-500/15 text-cyan-100' : 'bg-white/[0.05] text-slate-200'}`}>
-                <p className="mb-1 text-[10px] font-bold text-cyan-400">{message.senderHandle ? `@${message.senderHandle}` : message.senderName}</p>
-                <p className="break-words">{message.text}</p>
+          ) : chatMessages.map((message) => {
+            const isOwnMessage = message.senderId === userId;
+            const initials = (message.senderHandle || message.senderName || 'M').slice(0, 1).toUpperCase();
+            const time = new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            return (
+              <div key={message.id} className={`mb-3 flex items-end gap-2 ${isOwnMessage ? 'justify-end' : 'justify-start'}`}>
+                {!isOwnMessage && (message.senderPhotoUrl ? (
+                  <img src={message.senderPhotoUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-cyan-400/15 text-[11px] font-bold text-cyan-300">{initials}</span>
+                ))}
+                <div className={`max-w-[78%] rounded-2xl px-3 py-2 text-xs ${isOwnMessage ? 'rounded-br-md bg-cyan-500/15 text-cyan-100' : 'rounded-bl-md bg-white/[0.06] text-slate-100'}`}>
+                  <p className="mb-1 text-[10px] font-bold text-cyan-400">{message.senderHandle ? `@${message.senderHandle}` : message.senderName}</p>
+                  <p className="break-words leading-relaxed">{message.text}</p>
+                  <p className="mt-1 text-right text-[9px] text-slate-500">{time}</p>
+                </div>
+                {isOwnMessage && (message.senderPhotoUrl ? (
+                  <img src={message.senderPhotoUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-cyan-400/15 text-[11px] font-bold text-cyan-300">{initials}</span>
+                ))}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <form onSubmit={sendChatMessage} className="flex gap-2">
