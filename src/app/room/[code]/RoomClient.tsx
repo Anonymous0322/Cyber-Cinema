@@ -18,7 +18,7 @@ interface RoomData {
 export default function RoomClient({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
   const roomCode = code.toUpperCase();
-  const [identity, setIdentity] = useState({ id: '', name: '' });
+  const [identity, setIdentity] = useState<{ id: string; name: string; username?: string; photoUrl?: string }>({ id: '', name: '' });
   const [room, setRoom] = useState<RoomData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -78,5 +78,15 @@ export default function RoomClient({ params }: { params: Promise<{ code: string 
     );
   }
 
-  return <WatchRoom roomCode={roomCode} userId={identity.id} userName={identity.name} hostId={room?.host_id || ''} initialVideoUrl={room?.video_url || ''} />;
+  return (
+    <WatchRoom
+      roomCode={roomCode}
+      userId={identity.id}
+      userName={identity.name}
+      userNameHandle={identity.username}
+      photoUrl={identity.photoUrl}
+      hostId={room?.host_id || ''}
+      initialVideoUrl={room?.video_url || ''}
+    />
+  );
 }

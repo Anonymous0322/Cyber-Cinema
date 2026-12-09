@@ -10,6 +10,8 @@ import { useRouter } from 'next/navigation';
 interface Participant {
   userId: string;
   userName: string;
+  userNameHandle?: string;
+  photoUrl?: string;
   isMicOn?: boolean;
 }
 
@@ -17,11 +19,13 @@ interface Props {
   roomCode: string;
   userId: string;
   userName: string;
+  userNameHandle?: string;
+  photoUrl?: string;
   hostId: string;
   initialVideoUrl?: string;
 }
 
-export default function WatchRoom({ roomCode, userId, userName, hostId, initialVideoUrl = '' }: Props) {
+export default function WatchRoom({ roomCode, userId, userName, userNameHandle, photoUrl, hostId, initialVideoUrl = '' }: Props) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const channelRef = useRef<any>(null);
@@ -30,6 +34,7 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
   const peersRef = useRef<Record<string, RTCPeerConnection>>({});
   const remoteAudiosRef = useRef<Record<string, HTMLAudioElement>>({});
   const hostMutedRef = useRef(false);
+  const emptyRoomTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [videoUrl, setVideoUrl] = useState(initialVideoUrl);
   const [inputUrl, setInputUrl] = useState('');
   const [micOn, setMicOn] = useState(false);
@@ -63,8 +68,21 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
 
     channel
       .on('presence', { event: 'sync' }, () => {
-        const users = Object.values(channel.presenceState()).flat() as any[];
+        const rawUsers = Object.values(channel.presenceState()).flat() as unknown[];
+        const users = rawUsers as Participant[];
         setParticipants(users);
+
+        if (users.length === 0 && isSupabaseConfigured) {
+          const client = supabase;
+          if (!client) return;
+          if (emptyRoomTimerRef.current) clearTimeout(emptyRoomTimerRef.current);
+          emptyRoomTimerRef.current = setTimeout(async () => {
+            await client.from('cinema_rooms').delete().eq('room_code', roomCode);
+          }, 60_000);
+        } else if (emptyRoomTimerRef.current) {
+          clearTimeout(emptyRoomTimerRef.current);
+          emptyRoomTimerRef.current = null;
+        }
       })
       .on('broadcast', { event: 'VIDEO_SYNC' }, ({ payload }) => {
         const video = videoRef.current;
@@ -85,12 +103,7 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
           router.replace('/');
         }
       })
-      .on('broadcast', { event: 'ROOM_CLOSE' }, () => {
-        if (hostId !== userId) {
-          alert('Xona egasi xonani yopdi.');
-          router.replace('/');
-        }
-      })
+
       .on('broadcast', { event: 'ROOM_MUTE' }, ({ payload }) => {
         if (payload.target === userId) {
           hostMutedRef.current = payload.muted !== false;
@@ -114,7 +127,7 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
         }
       })
       .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') await channel.track({ userId, userName, isMicOn: micOn });
+        if (status === 'SUBSCRIBED') await channel.track({ userId, userName, userNameHandle, photoUrl, isMicOn: micOn });
       });
 
     channelRef.current = channel;
@@ -126,6 +139,10 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
   }, [roomCode, userId, userName]);
 
   const broadcastVideo = async (action: 'PLAY' | 'PAUSE' | 'SEEK' | 'CHANGE_URL', customUrl?: string) => {
+    if (hostId !== userId) {
+      alert('Kinoni faqat xona egasi boshqarishi mumkin.');
+      return;
+    }
     if (remoteAction.current) return;
     const video = videoRef.current;
     const targetUrl = customUrl || videoUrl;
@@ -220,33 +237,15 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
   };
 
   const setMovie = (url: string) => {
+    if (hostId !== userId) {
+      alert('Kinoni faqat xona egasi qo‘yishi mumkin.');
+      return;
+    }
     setVideoUrl(url);
     broadcastVideo('CHANGE_URL', url);
   };
 
   const leaveRoom = async () => {
-    if (hostId === userId) {
-      await channelRef.current?.send({
-        type: 'broadcast',
-        event: 'ROOM_CLOSE',
-        payload: { sender: userId, roomCode },
-      });
-
-      if (isSupabaseConfigured && supabase) {
-        await supabase
-          .from('cinema_rooms')
-          .delete()
-          .eq('room_code', roomCode)
-          .eq('host_id', userId);
-      } else {
-        const saved = JSON.parse(localStorage.getItem('cyber-cinema-rooms') || '[]') as Array<{ room_code: string }>;
-        localStorage.setItem(
-          'cyber-cinema-rooms',
-          JSON.stringify(saved.filter((room) => room.room_code !== roomCode)),
-        );
-      }
-    }
-
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
     Object.values(peersRef.current).forEach((peer) => peer.close());
@@ -284,27 +283,37 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
       <header className="hud-panel flex items-center justify-between px-3 py-2.5 sm:px-4">
         <div><p className="eyebrow">Xona kodi</p><h1 className="mt-0.5 text-base font-black">{roomCode}</h1></div>
         <div className="flex gap-2">
-          <button onClick={() => setSearchOpen(true)} className="icon-button text-cyan-400" aria-label="Kinoni qidirish"><Search className="h-4 w-4" /></button>
+          {hostId === userId && <button onClick={() => setSearchOpen(true)} className="icon-button text-cyan-400" aria-label="Kinoni qidirish"><Search className="h-4 w-4" /></button>}
           <button onClick={invite} className="flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-400/10 px-3 py-2 text-xs font-bold text-cyan-300"><Share2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Taklif qilish</span></button>
           <button onClick={leaveRoom} className="flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-300" aria-label="Xonadan chiqish"><LogOut className="h-3.5 w-3.5" /><span className="hidden sm:inline">Chiqish</span></button>
         </div>
       </header>
 
-      <form onSubmit={(event) => { event.preventDefault(); if (inputUrl.trim()) { setMovie(inputUrl.trim()); setInputUrl(''); } }} className="flex gap-2">
-        <div className="relative flex-1"><LinkIcon className="input-icon" /><input value={inputUrl} onChange={(event) => setInputUrl(event.target.value)} className="cyber-input pl-10 text-sm" placeholder=".mp4 yoki .m3u8 havola" /></div>
-        <button type="submit" className="primary-button px-3 text-xs sm:px-5">Qo‘yish</button>
-      </form>
+      {hostId === userId && (
+        <form onSubmit={(event) => { event.preventDefault(); if (inputUrl.trim()) { setMovie(inputUrl.trim()); setInputUrl(''); } }} className="flex gap-2">
+          <div className="relative flex-1"><LinkIcon className="input-icon" /><input value={inputUrl} onChange={(event) => setInputUrl(event.target.value)} className="cyber-input pl-10 text-sm" placeholder=".mp4 yoki .m3u8 havola" /></div>
+          <button type="submit" className="primary-button px-3 text-xs sm:px-5">Qo‘yish</button>
+        </form>
+      )}
 
       <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-cyan-400/20 bg-black shadow-[0_18px_60px_rgba(6,182,212,.10)]">
-        {videoUrl ? <video ref={videoRef} controls playsInline onPlay={() => broadcastVideo('PLAY')} onPause={() => broadcastVideo('PAUSE')} onSeeked={() => broadcastVideo('SEEK')} className="h-full w-full object-contain" /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
+        {videoUrl ? <video ref={videoRef} controls={hostId === userId} playsInline onPlay={() => broadcastVideo('PLAY')} onPause={() => broadcastVideo('PAUSE')} onSeeked={() => broadcastVideo('SEEK')} className="h-full w-full object-contain" /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
       </div>
 
       <div className="hud-panel flex items-center justify-between gap-3 p-3">
         <div className="flex min-w-0 items-center gap-2 overflow-x-auto">
           <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-400/10 px-2.5 py-2 text-xs text-cyan-400"><Users className="h-4 w-4" /><span>{participants.length}</span></div>
           {participants.map((participant) => (
-            <div key={participant.userId} className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${activeSpeakers[participant.userId] ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,.45)]' : 'border-white/10 bg-white/[0.04]'}`}>
-              <span className="h-2 w-2 rounded-full bg-emerald-400" /><span className="max-w-[90px] truncate font-medium">{participant.userName}</span>
+            <div key={participant.userId} className={`flex shrink-0 items-center gap-2 rounded-full border px-2 py-1.5 pr-3 text-xs ${activeSpeakers[participant.userId] ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,.45)]' : 'border-white/10 bg-white/[0.04]'}`}>
+              {participant.photoUrl ? (
+                <img src={participant.photoUrl} alt="" className="h-7 w-7 rounded-full object-cover" />
+              ) : (
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-cyan-400/15 text-[11px] font-bold text-cyan-300">{(participant.userNameHandle || participant.userName || 'M').slice(0, 1).toUpperCase()}</span>
+              )}
+              <div className="max-w-[110px] leading-tight">
+                <p className="truncate font-medium">{participant.userNameHandle ? `@${participant.userNameHandle}` : participant.userName}</p>
+                {participant.userNameHandle && <p className="truncate text-[10px] text-slate-500">{participant.userName}</p>}
+              </div>
               {hostId === userId && participant.userId !== userId && (
                 <>
                   <button onClick={() => muteParticipant(participant.userId, participant.isMicOn !== false)} className={`grid h-6 w-6 place-items-center rounded-full ${participant.isMicOn === false ? 'text-emerald-400 hover:bg-emerald-500/15' : 'text-amber-400 hover:bg-amber-500/15'}`} aria-label={participant.isMicOn === false ? `${participant.userName} mikrofonini qayta yoqishga ruxsat berish` : `${participant.userName} mikrofonini o‘chirish`}>
