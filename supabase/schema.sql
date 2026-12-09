@@ -19,4 +19,25 @@ CREATE TABLE IF NOT EXISTS cinema_rooms (
 CREATE INDEX IF NOT EXISTS idx_cinema_rooms_code ON cinema_rooms(room_code);
 CREATE INDEX IF NOT EXISTS idx_cinema_rooms_public ON cinema_rooms(is_private, created_at DESC);
 
+ALTER TABLE cinema_rooms ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Cinema rooms are readable" ON cinema_rooms;
+CREATE POLICY "Cinema rooms are readable"
+ON cinema_rooms FOR SELECT
+USING (true);
+
+DROP POLICY IF EXISTS "Cinema rooms are insertable" ON cinema_rooms;
+CREATE POLICY "Cinema rooms are insertable"
+ON cinema_rooms FOR INSERT
+WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Cinema rooms are updatable" ON cinema_rooms;
+CREATE POLICY "Cinema rooms are updatable"
+ON cinema_rooms FOR UPDATE
+USING (true)
+WITH CHECK (true);
+
+GRANT SELECT, INSERT, UPDATE ON cinema_rooms TO anon;
+GRANT SELECT, INSERT, UPDATE ON cinema_rooms TO authenticated;
+
 ALTER PUBLICATION supabase_realtime ADD TABLE cinema_rooms;
