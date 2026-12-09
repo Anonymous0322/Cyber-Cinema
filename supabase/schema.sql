@@ -45,6 +45,26 @@ USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON cinema_rooms TO anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON cinema_rooms TO authenticated;
 
+CREATE OR REPLACE FUNCTION public.delete_idle_cinema_rooms()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  deleted_count INTEGER;
+BEGIN
+  DELETE FROM public.cinema_rooms
+  WHERE COALESCE(NULLIF(BTRIM(video_url), ''), '') = ''
+    AND updated_at < now() - interval '15 minutes';
+
+  GET DIAGNOSTICS deleted_count = ROW_COUNT;
+  RETURN deleted_count;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.delete_idle_cinema_rooms() TO anon, authenticated;
+
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -55,5 +75,20 @@ BEGIN
       AND tablename = 'cinema_rooms'
   ) THEN
     ALTER PUBLICATION supabase_realtime ADD TABLE cinema_rooms;
+  END IF;
+END $$;
+
+CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA extensions;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM cron.job WHERE jobname = 'delete_idle_cinema_rooms'
+  ) THEN
+    PERFORM cron.schedule(
+      'delete_idle_cinema_rooms',
+      '*/15 * * * *',
+      'SELECT public.delete_idle_cinema_rooms();'
+    );
   END IF;
 END $$;
