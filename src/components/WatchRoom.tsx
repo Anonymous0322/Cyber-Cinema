@@ -46,6 +46,8 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
   const hostMutedRef = useRef(false);
   const emptyRoomTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [videoUrl, setVideoUrl] = useState(initialVideoUrl);
+  const [videoReferer, setVideoReferer] = useState('https://asilmedia.org/');
+  const [isResolvingVideo, setIsResolvingVideo] = useState(false);
   const [inputUrl, setInputUrl] = useState('');
   const [micOn, setMicOn] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -58,7 +60,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !videoUrl) return;
-    const streamSrc = `/api/stream?url=${encodeURIComponent(videoUrl)}`;
+    const streamSrc = `/api/stream?url=${encodeURIComponent(videoUrl)}&referer=${encodeURIComponent(videoReferer)}`;
 
     if (videoUrl.includes('.m3u8') && Hls.isSupported()) {
       const hls = new Hls();
@@ -68,7 +70,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
     }
 
     video.src = streamSrc;
-  }, [videoUrl]);
+  }, [videoUrl, videoReferer]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -261,13 +263,30 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
     }
   };
 
-  const setMovie = (url: string) => {
+  const setMovie = async (url: string) => {
     if (hostId !== userId) {
       alert('Kinoni faqat xona egasi qo‘yishi mumkin.');
       return;
     }
-    setVideoUrl(url);
-    broadcastVideo('CHANGE_URL', url);
+
+    setIsResolvingVideo(true);
+    try {
+      const response = await fetch(`/api/resolve?url=${encodeURIComponent(url.trim())}`);
+      const data = await response.json();
+
+      if (!response.ok || !data.streamUrl) {
+        alert(data.error || 'Video havolasi aniqlanmadi.');
+        return;
+      }
+
+      setVideoReferer(data.referer || new URL(data.streamUrl).origin + '/');
+      setVideoUrl(data.streamUrl);
+      await broadcastVideo('CHANGE_URL', data.streamUrl);
+    } catch {
+      alert('Kino havolasini ochib bo‘lmadi. To‘g‘ridan MP4 yoki M3U8 havolasini kiriting.');
+    } finally {
+      setIsResolvingVideo(false);
+    }
   };
 
   const leaveRoom = async () => {
@@ -366,12 +385,12 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
       {hostId === userId && (
         <form onSubmit={(event) => { event.preventDefault(); if (inputUrl.trim()) { setMovie(inputUrl.trim()); setInputUrl(''); } }} className="flex gap-2">
           <div className="relative flex-1"><LinkIcon className="input-icon" /><input value={inputUrl} onChange={(event) => setInputUrl(event.target.value)} className="cyber-input pl-10 text-sm" placeholder=".mp4 yoki .m3u8 havola" /></div>
-          <button type="submit" className="primary-button px-3 text-xs sm:px-5">Qo‘yish</button>
+          <button type="submit" disabled={isResolvingVideo} className="primary-button px-3 text-xs sm:px-5">{isResolvingVideo ? 'Tahlil...' : 'Qo‘yish'}</button>
         </form>
       )}
 
       <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-cyan-400/20 bg-black shadow-[0_18px_60px_rgba(6,182,212,.10)]">
-        {videoUrl ? <video ref={videoRef} controls={hostId === userId} playsInline onPlay={() => broadcastVideo('PLAY')} onPause={() => broadcastVideo('PAUSE')} onSeeked={() => broadcastVideo('SEEK')} className="h-full w-full object-contain" /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
+        {videoUrl ? <video ref={videoRef} controls={hostId === userId} playsInline onError={() => alert('Video oqimi ochilmadi. Havola Referer/CORS bilan cheklangan bo‘lishi mumkin.')} onPlay={() => broadcastVideo('PLAY')} onPause={() => broadcastVideo('PAUSE')} onSeeked={() => broadcastVideo('SEEK')} className="h-full w-full object-contain" /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
       </div>
 
       <div className="hud-panel flex min-h-[220px] flex-col gap-3 p-3">
@@ -415,7 +434,7 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
         </form>
       </div>
 
-      <MovieSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onSelect={(movie) => { setMovie(movie.streamUrl); setSearchOpen(false); }} />
+      <MovieSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onSelect={(movie) => { void setMovie(movie.streamUrl); setSearchOpen(false); }} />
     </main>
   );
 }

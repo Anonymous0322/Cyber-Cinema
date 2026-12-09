@@ -21,20 +21,52 @@ export async function GET(req: NextRequest) {
     });
     if (range) headers.set('Range', range);
 
-    const response = await fetch(upstream.toString(), { headers, redirect: 'follow' });
+    const upstreamResponse = await fetch(upstream.toString(), { headers, redirect: 'follow' });
     const responseHeaders = new Headers();
     responseHeaders.set('Access-Control-Allow-Origin', '*');
     responseHeaders.set('Access-Control-Allow-Headers', 'Range');
     responseHeaders.set('Access-Control-Expose-Headers', 'Content-Length,Content-Range,Accept-Ranges');
     responseHeaders.set('Accept-Ranges', 'bytes');
-    responseHeaders.set('Content-Type', response.headers.get('Content-Type') || 'video/mp4');
+
+    const upstreamContentType = upstreamResponse.headers.get('Content-Type') || '';
+    const isPlaylist = upstream.pathname.includes('.m3u8') || upstreamContentType.includes('mpegurl') || upstreamContentType.includes('application/vnd.apple');
 
     for (const header of ['Content-Length', 'Content-Range', 'Cache-Control']) {
-      const value = response.headers.get(header);
+      const value = upstreamResponse.headers.get(header);
       if (value) responseHeaders.set(header, value);
     }
 
-    return new NextResponse(response.body, { status: response.status, headers: responseHeaders });
+    if (isPlaylist) {
+      let playlist = await upstreamResponse.text();
+      const baseUrl = upstreamResponse.url || upstream.toString();
+      const sourceReferer = referer;
+
+      playlist = playlist.split('\n').map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) {
+          const resolvedLine = trimmed.startsWith('#') && (trimmed.includes('URI="') || trimmed.includes('URI='))
+            ? trimmed
+            : trimmed;
+          if (resolvedLine.includes('URI="')) {
+            return resolvedLine.replace(/URI="([^"]+)"/, (_match, uri: string) => {
+              const absolute = new URL(uri, baseUrl).toString();
+              return `URI="/api/stream?url=${encodeURIComponent(absolute)}&referer=${encodeURIComponent(sourceReferer)}"`;
+            });
+          }
+          return trimmed;
+        }
+
+        const absolute = new URL(trimmed, baseUrl).toString();
+        return `/api/stream?url=${encodeURIComponent(absolute)}&referer=${encodeURIComponent(sourceReferer)}`;
+      }).join('\n');
+
+      responseHeaders.set('Content-Type', 'application/vnd.apple.mpegurl');
+      responseHeaders.set('Cache-Control', 'no-store');
+      return new NextResponse(playlist, { status: upstreamResponse.status, headers: responseHeaders });
+    }
+
+    responseHeaders.set('Content-Type', upstreamContentType || 'video/mp4');
+    return new NextResponse(upstreamResponse.body, { status: upstreamResponse.status, headers: responseHeaders });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Video oqimini yuklashda xatolik';
     return NextResponse.json({ error: message }, { status: 500 });
