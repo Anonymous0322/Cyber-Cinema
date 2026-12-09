@@ -40,4 +40,15 @@ WITH CHECK (true);
 GRANT SELECT, INSERT, UPDATE ON cinema_rooms TO anon;
 GRANT SELECT, INSERT, UPDATE ON cinema_rooms TO authenticated;
 
-ALTER PUBLICATION supabase_realtime ADD TABLE cinema_rooms;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'cinema_rooms'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE cinema_rooms;
+  END IF;
+END $$;
