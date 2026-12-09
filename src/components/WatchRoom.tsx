@@ -2,10 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Share2, UserMinus, VolumeX, Users } from 'lucide-react';
+import { ChevronDown, LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Send, Share2, UserMinus, VolumeX, Users } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import MovieSearchModal from './MovieSearchModal';
 import { useRouter } from 'next/navigation';
+
+interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderHandle?: string;
+  text: string;
+  createdAt: number;
+}
 
 interface Participant {
   userId: string;
@@ -41,6 +50,9 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [activeSpeakers, setActiveSpeakers] = useState<Record<string, boolean>>({});
   const [searchOpen, setSearchOpen] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [chatText, setChatText] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -96,6 +108,17 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
       })
       .on('broadcast', { event: 'WEBRTC_SIGNAL' }, async ({ payload }) => {
         if (payload.target === userId) await handleSignal(payload);
+      })
+      .on('broadcast', { event: 'ROOM_CHAT' }, ({ payload }) => {
+        if (!payload?.text) return;
+        setChatMessages((previous) => [...previous.slice(-49), {
+          id: `${payload.sender}-${payload.createdAt || Date.now()}`,
+          senderId: payload.sender,
+          senderName: payload.senderName,
+          senderHandle: payload.senderHandle,
+          text: String(payload.text).slice(0, 280),
+          createdAt: payload.createdAt || Date.now(),
+        }]);
       })
       .on('broadcast', { event: 'ROOM_KICK' }, ({ payload }) => {
         if (payload.target === userId) {
@@ -263,6 +286,29 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
     });
   };
 
+  const sendChatMessage = (event: React.FormEvent) => {
+    event.preventDefault();
+    const text = chatText.trim();
+    if (!text) return;
+
+    const message: ChatMessage = {
+      id: `${userId}-${Date.now()}`,
+      senderId: userId,
+      senderName: userName,
+      senderHandle: userNameHandle,
+      text: text.slice(0, 280),
+      createdAt: Date.now(),
+    };
+
+    setChatMessages((previous) => [...previous.slice(-49), message]);
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'ROOM_CHAT',
+      payload: { sender: userId, senderName: userName, senderHandle: userNameHandle, text: message.text, createdAt: message.createdAt },
+    });
+    setChatText('');
+  };
+
   const muteParticipant = (targetId: string, muted: boolean) => {
     if (hostId !== userId) return;
     channelRef.current?.send({
@@ -280,8 +326,33 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
 
   return (
     <main className="app-shell mx-auto flex min-h-dvh w-full max-w-5xl flex-col gap-3 px-3 py-3 sm:gap-4 sm:px-5">
-      <header className="hud-panel flex items-center justify-between px-3 py-2.5 sm:px-4">
-        <div><p className="eyebrow">Xona kodi</p><h1 className="mt-0.5 text-base font-black">{roomCode}</h1></div>
+      <header className="hud-panel relative flex items-center justify-between px-3 py-2.5 sm:px-4">
+        <div className="flex items-center gap-2">
+          <button onClick={() => setPeopleOpen((open) => !open)} className="flex items-center gap-2 rounded-lg border border-cyan-400/25 bg-cyan-400/10 px-2.5 py-2 text-xs font-bold text-cyan-300" aria-expanded={peopleOpen}>
+            <Users className="h-4 w-4" /><span>{participants.length}</span><ChevronDown className={`h-3.5 w-3.5 transition ${peopleOpen ? 'rotate-180' : ''}`} />
+          </button>
+          <div><p className="eyebrow">Xona kodi</p><h1 className="mt-0.5 text-base font-black">{roomCode}</h1></div>
+        </div>
+        {peopleOpen && (
+          <div className="hud-panel absolute left-3 top-[calc(100%+8px)] z-40 max-h-[70vh] w-[280px] max-w-[calc(100vw-24px)] overflow-y-auto p-2">
+            {participants.map((participant) => (
+              <div key={participant.userId} className="flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/[0.04]">
+                {participant.photoUrl ? <img src={participant.photoUrl} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-cyan-400/15 text-xs font-bold text-cyan-300">{(participant.userNameHandle || participant.userName || 'M').slice(0, 1).toUpperCase()}</span>}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-bold">{participant.userNameHandle ? `@${participant.userNameHandle}` : participant.userName}</p>
+                  {participant.userNameHandle && <p className="truncate text-[10px] text-slate-500">{participant.userName}</p>}
+                </div>
+                {participant.isMicOn ? <Mic className="h-4 w-4 text-emerald-400" /> : <MicOff className="h-4 w-4 text-slate-500" />}
+                {hostId === userId && participant.userId !== userId && (
+                  <>
+                    <button onClick={() => muteParticipant(participant.userId, participant.isMicOn !== false)} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-amber-400 hover:bg-amber-500/15" aria-label="Mikrofonni boshqarish">{participant.isMicOn === false ? <Mic className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}</button>
+                    <button onClick={() => kickParticipant(participant.userId)} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-rose-400 hover:bg-rose-500/15" aria-label="Xonadan chiqarish"><UserMinus className="h-3.5 w-3.5" /></button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex gap-2">
           {hostId === userId && <button onClick={() => setSearchOpen(true)} className="icon-button text-cyan-400" aria-label="Kinoni qidirish"><Search className="h-4 w-4" /></button>}
           <button onClick={invite} className="flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-400/10 px-3 py-2 text-xs font-bold text-cyan-300"><Share2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Taklif qilish</span></button>
@@ -300,34 +371,29 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
         {videoUrl ? <video ref={videoRef} controls={hostId === userId} playsInline onPlay={() => broadcastVideo('PLAY')} onPause={() => broadcastVideo('PAUSE')} onSeeked={() => broadcastVideo('SEEK')} className="h-full w-full object-contain" /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500"><Play className="h-12 w-12 text-cyan-400/40" /><p className="text-xs sm:text-sm">Havola qo‘ying yoki katalogdan kino tanlang</p></div>}
       </div>
 
-      <div className="hud-panel flex items-center justify-between gap-3 p-3">
-        <div className="flex min-w-0 items-center gap-2 overflow-x-auto">
+      <div className="hud-panel flex min-h-[220px] flex-col gap-3 p-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-400/10 px-2.5 py-2 text-xs text-cyan-400"><Users className="h-4 w-4" /><span>{participants.length}</span></div>
-          {participants.map((participant) => (
-            <div key={participant.userId} className={`flex shrink-0 items-center gap-2 rounded-full border px-2 py-1.5 pr-3 text-xs ${activeSpeakers[participant.userId] ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,.45)]' : 'border-white/10 bg-white/[0.04]'}`}>
-              {participant.photoUrl ? (
-                <img src={participant.photoUrl} alt="" className="h-7 w-7 rounded-full object-cover" />
-              ) : (
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-cyan-400/15 text-[11px] font-bold text-cyan-300">{(participant.userNameHandle || participant.userName || 'M').slice(0, 1).toUpperCase()}</span>
-              )}
-              <div className="max-w-[110px] leading-tight">
-                <p className="truncate font-medium">{participant.userNameHandle ? `@${participant.userNameHandle}` : participant.userName}</p>
-                {participant.userNameHandle && <p className="truncate text-[10px] text-slate-500">{participant.userName}</p>}
+          <button onClick={toggleMic} className={`grid h-12 w-12 shrink-0 place-items-center rounded-full transition ${micOn ? 'bg-emerald-500 text-black shadow-[0_0_20px_rgba(16,185,129,.55)]' : 'border border-rose-500/40 bg-rose-500/15 text-rose-400'}`} aria-label={micOn ? 'Mikrofonni o‘chirish' : 'Mikrofonni yoqish'}>{micOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}</button>
+        </div>
+
+        <div className="min-h-[120px] flex-1 overflow-y-auto rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2">
+          {chatMessages.length === 0 ? (
+            <p className="py-10 text-center text-xs text-slate-500">Xona chati. Birinchi xabaringizni yozing.</p>
+          ) : chatMessages.map((message) => (
+            <div key={message.id} className={`mb-2 flex ${message.senderId === userId ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${message.senderId === userId ? 'bg-cyan-500/15 text-cyan-100' : 'bg-white/[0.05] text-slate-200'}`}>
+                <p className="mb-1 text-[10px] font-bold text-cyan-400">{message.senderHandle ? `@${message.senderHandle}` : message.senderName}</p>
+                <p className="break-words">{message.text}</p>
               </div>
-              {hostId === userId && participant.userId !== userId && (
-                <>
-                  <button onClick={() => muteParticipant(participant.userId, participant.isMicOn !== false)} className={`grid h-6 w-6 place-items-center rounded-full ${participant.isMicOn === false ? 'text-emerald-400 hover:bg-emerald-500/15' : 'text-amber-400 hover:bg-amber-500/15'}`} aria-label={participant.isMicOn === false ? `${participant.userName} mikrofonini qayta yoqishga ruxsat berish` : `${participant.userName} mikrofonini o‘chirish`}>
-                    {participant.isMicOn === false ? <Mic className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-                  </button>
-                  <button onClick={() => kickParticipant(participant.userId)} className="grid h-6 w-6 place-items-center rounded-full text-rose-400 hover:bg-rose-500/15" aria-label={`${participant.userName} ni xonadan chiqarish`}>
-                    <UserMinus className="h-3.5 w-3.5" />
-                  </button>
-                </>
-              )}
             </div>
           ))}
         </div>
-        <button onClick={toggleMic} className={`grid h-12 w-12 shrink-0 place-items-center rounded-full transition ${micOn ? 'bg-emerald-500 text-black shadow-[0_0_20px_rgba(16,185,129,.55)]' : 'border border-rose-500/40 bg-rose-500/15 text-rose-400'}`} aria-label={micOn ? 'Mikrofonni o‘chirish' : 'Mikrofonni yoqish'}>{micOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}</button>
+
+        <form onSubmit={sendChatMessage} className="flex gap-2">
+          <input value={chatText} onChange={(event) => setChatText(event.target.value)} className="cyber-input flex-1 py-2.5 text-xs" placeholder="Xabaringizni yozing..." maxLength={280} />
+          <button type="submit" className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-cyan-400/35 bg-cyan-400/10 text-cyan-300" aria-label="Yuborish"><Send className="h-4 w-4" /></button>
+        </form>
       </div>
 
       <MovieSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onSelect={(movie) => { setMovie(movie.streamUrl); setSearchOpen(false); }} />
