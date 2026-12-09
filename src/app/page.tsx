@@ -32,8 +32,14 @@ export default function LobbyPage() {
 
     const loadRooms = async () => {
       if (!isSupabaseConfigured || !supabase) {
-        const saved = JSON.parse(localStorage.getItem('cyber-cinema-rooms') || '[]');
-        setRooms(saved.filter((room: RoomRow) => !room.is_private));
+        const saved = JSON.parse(localStorage.getItem('cyber-cinema-rooms') || '[]') as RoomRow[];
+        const cutoff = Date.now() - 15 * 60 * 1000;
+        const active = saved.filter((room) => {
+          const stale = new Date(room.created_at).getTime() < cutoff;
+          return !stale || Boolean((room as RoomRow & { video_url?: string }).video_url);
+        });
+        localStorage.setItem('cyber-cinema-rooms', JSON.stringify(active));
+        setRooms(active.filter((room) => !room.is_private));
         return;
       }
       const { data } = await supabase.from('cinema_rooms').select('*').eq('is_private', false).order('created_at', { ascending: false });
@@ -41,11 +47,23 @@ export default function LobbyPage() {
     };
 
     loadRooms();
+
+    const cleanupIdleRooms = () => {
+      fetch('/api/rooms/cleanup', { method: 'POST' }).catch(() => undefined);
+    };
+    cleanupIdleRooms();
+    const cleanupTimer = window.setInterval(cleanupIdleRooms, 60_000);
+
     if (isSupabaseConfigured && supabase) {
       const client = supabase;
       const channel = client.channel('public_rooms').on('postgres_changes', { event: '*', schema: 'public', table: 'cinema_rooms' }, loadRooms).subscribe();
-      return () => { client.removeChannel(channel); };
+      return () => {
+        window.clearInterval(cleanupTimer);
+        client.removeChannel(channel);
+      };
     }
+
+    return () => window.clearInterval(cleanupTimer);
   }, [router]);
 
   const createRoom = async ({ title, isPrivate, password }: { title: string; isPrivate: boolean; password: string }) => {

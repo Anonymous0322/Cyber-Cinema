@@ -74,5 +74,5 @@ export default function RoomClient({ params }: { params: Promise<{ code: string 
     return <main className="app-shell grid min-h-dvh place-items-center"><div className="text-center"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-cyan-400 border-r-transparent" /><p className="eyebrow">Xona ulanmoqda</p></div></main>;
   }
 
-  return <WatchRoom roomCode={roomCode} userId={identity.id} userName={identity.name} initialVideoUrl={room?.video_url || ''} />;
+  return <WatchRoom roomCode={roomCode} userId={identity.id} userName={identity.name} hostId={room?.host_id || ''} initialVideoUrl={room?.video_url || ''} />;
 }

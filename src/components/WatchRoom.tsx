@@ -2,13 +2,27 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { Link as LinkIcon, Mic, MicOff, Play, Search, Share2, Users } from 'lucide-react';
+import { LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Share2, UserMinus, Users } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import MovieSearchModal from './MovieSearchModal';
+import { useRouter } from 'next/navigation';
 
-interface Props { roomCode: string; userId: string; userName: string; initialVideoUrl?: string }
+interface Participant {
+  userId: string;
+  userName: string;
+  isMicOn?: boolean;
+}
 
-export default function WatchRoom({ roomCode, userId, userName, initialVideoUrl = '' }: Props) {
+interface Props {
+  roomCode: string;
+  userId: string;
+  userName: string;
+  hostId: string;
+  initialVideoUrl?: string;
+}
+
+export default function WatchRoom({ roomCode, userId, userName, hostId, initialVideoUrl = '' }: Props) {
+  const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const channelRef = useRef<any>(null);
   const remoteAction = useRef(false);
@@ -18,7 +32,7 @@ export default function WatchRoom({ roomCode, userId, userName, initialVideoUrl 
   const [videoUrl, setVideoUrl] = useState(initialVideoUrl);
   const [inputUrl, setInputUrl] = useState('');
   const [micOn, setMicOn] = useState(false);
-  const [participants, setParticipants] = useState<any[]>([]);
+  const [participants, setParticipants] = useState<Participant[]>([]);
   const [activeSpeakers, setActiveSpeakers] = useState<Record<string, boolean>>({});
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -63,6 +77,12 @@ export default function WatchRoom({ roomCode, userId, userName, initialVideoUrl 
       })
       .on('broadcast', { event: 'WEBRTC_SIGNAL' }, async ({ payload }) => {
         if (payload.target === userId) await handleSignal(payload);
+      })
+      .on('broadcast', { event: 'ROOM_KICK' }, ({ payload }) => {
+        if (payload.target === userId) {
+          alert('Xona egasi sizni xonadan chiqardi.');
+          router.replace('/');
+        }
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') await channel.track({ userId, userName, isMicOn: micOn });
@@ -169,6 +189,24 @@ export default function WatchRoom({ roomCode, userId, userName, initialVideoUrl 
     broadcastVideo('CHANGE_URL', url);
   };
 
+  const leaveRoom = () => {
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+    Object.values(peersRef.current).forEach((peer) => peer.close());
+    peersRef.current = {};
+    channelRef.current?.untrack();
+    router.replace('/');
+  };
+
+  const kickParticipant = (targetId: string) => {
+    if (hostId !== userId) return;
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'ROOM_KICK',
+      payload: { target: targetId, sender: userId },
+    });
+  };
+
   const invite = () => {
     const bot = process.env.NEXT_PUBLIC_BOT_USERNAME || 'your_bot';
     const inviteLink = `https://t.me/${bot}?startapp=${roomCode}`;
@@ -182,6 +220,7 @@ export default function WatchRoom({ roomCode, userId, userName, initialVideoUrl 
         <div className="flex gap-2">
           <button onClick={() => setSearchOpen(true)} className="icon-button text-cyan-400" aria-label="Kinoni qidirish"><Search className="h-4 w-4" /></button>
           <button onClick={invite} className="flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-400/10 px-3 py-2 text-xs font-bold text-cyan-300"><Share2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Taklif qilish</span></button>
+          <button onClick={leaveRoom} className="flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-300" aria-label="Xonadan chiqish"><LogOut className="h-3.5 w-3.5" /><span className="hidden sm:inline">Chiqish</span></button>
         </div>
       </header>
 
@@ -200,6 +239,11 @@ export default function WatchRoom({ roomCode, userId, userName, initialVideoUrl 
           {participants.map((participant) => (
             <div key={participant.userId} className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${activeSpeakers[participant.userId] ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,.45)]' : 'border-white/10 bg-white/[0.04]'}`}>
               <span className="h-2 w-2 rounded-full bg-emerald-400" /><span className="max-w-[90px] truncate font-medium">{participant.userName}</span>
+              {hostId === userId && participant.userId !== userId && (
+                <button onClick={() => kickParticipant(participant.userId)} className="grid h-6 w-6 place-items-center rounded-full text-rose-400 hover:bg-rose-500/15" aria-label={`${participant.userName} ni xonadan chiqarish`}>
+                  <UserMinus className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           ))}
         </div>

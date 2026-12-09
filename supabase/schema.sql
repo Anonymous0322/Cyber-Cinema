@@ -37,8 +37,13 @@ ON cinema_rooms FOR UPDATE
 USING (true)
 WITH CHECK (true);
 
-GRANT SELECT, INSERT, UPDATE ON cinema_rooms TO anon;
-GRANT SELECT, INSERT, UPDATE ON cinema_rooms TO authenticated;
+DROP POLICY IF EXISTS "Cinema rooms are deletable" ON cinema_rooms;
+CREATE POLICY "Cinema rooms are deletable"
+ON cinema_rooms FOR DELETE
+USING (true);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON cinema_rooms TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON cinema_rooms TO authenticated;
 
 DO $$
 BEGIN
