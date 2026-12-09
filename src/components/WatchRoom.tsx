@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Share2, UserMinus, Users } from 'lucide-react';
+import { LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Share2, UserMinus, VolumeX, Users } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import MovieSearchModal from './MovieSearchModal';
 import { useRouter } from 'next/navigation';
@@ -29,6 +29,7 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Record<string, RTCPeerConnection>>({});
   const remoteAudiosRef = useRef<Record<string, HTMLAudioElement>>({});
+  const hostMutedRef = useRef(false);
   const [videoUrl, setVideoUrl] = useState(initialVideoUrl);
   const [inputUrl, setInputUrl] = useState('');
   const [micOn, setMicOn] = useState(false);
@@ -82,6 +83,28 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
         if (payload.target === userId) {
           alert('Xona egasi sizni xonadan chiqardi.');
           router.replace('/');
+        }
+      })
+      .on('broadcast', { event: 'ROOM_MUTE' }, ({ payload }) => {
+        if (payload.target === userId) {
+          hostMutedRef.current = payload.muted !== false;
+          localStreamRef.current?.getAudioTracks().forEach((track) => {
+            track.enabled = !hostMutedRef.current;
+          });
+          if (hostMutedRef.current) {
+            setMicOn(false);
+            setActiveSpeakers((previous) => ({ ...previous, [userId]: false }));
+            if (videoRef.current) videoRef.current.volume = 1;
+            channelRef.current?.track({ userId, userName, isMicOn: false });
+            alert('Xona egasi mikrofoningizni o‘chirib qo‘ydi.');
+          } else if (localStreamRef.current) {
+            setMicOn(true);
+            channelRef.current?.track({ userId, userName, isMicOn: true });
+            alert('Xona egasi mikrofoningizni qayta yoqdi.');
+          } else {
+            channelRef.current?.track({ userId, userName, isMicOn: false });
+            alert('Xona egasi mikrofoningizni qayta yoqishga ruxsat berdi.');
+          }
         }
       })
       .subscribe(async (status) => {
@@ -146,6 +169,10 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
   };
 
   const toggleMic = async () => {
+    if (hostMutedRef.current) {
+      alert('Xona egasi mikrofoningizni o‘chirilgan holatda saqlaydi.');
+      return;
+    }
     if (!micOn) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -168,6 +195,7 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
           requestAnimationFrame(detect);
         };
         detect();
+        channelRef.current?.track({ userId, userName, isMicOn: true });
 
         participants.forEach((participant) => {
           if (participant.userId !== userId) createPeer(participant.userId, true, stream);
@@ -180,6 +208,7 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
       localStreamRef.current = null;
       setMicOn(false);
       setActiveSpeakers((previous) => ({ ...previous, [userId]: false }));
+      channelRef.current?.track({ userId, userName, isMicOn: false });
       if (videoRef.current) videoRef.current.volume = 1;
     }
   };
@@ -204,6 +233,15 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
       type: 'broadcast',
       event: 'ROOM_KICK',
       payload: { target: targetId, sender: userId },
+    });
+  };
+
+  const muteParticipant = (targetId: string, muted: boolean) => {
+    if (hostId !== userId) return;
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'ROOM_MUTE',
+      payload: { target: targetId, sender: userId, muted },
     });
   };
 
@@ -240,9 +278,14 @@ export default function WatchRoom({ roomCode, userId, userName, hostId, initialV
             <div key={participant.userId} className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${activeSpeakers[participant.userId] ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,.45)]' : 'border-white/10 bg-white/[0.04]'}`}>
               <span className="h-2 w-2 rounded-full bg-emerald-400" /><span className="max-w-[90px] truncate font-medium">{participant.userName}</span>
               {hostId === userId && participant.userId !== userId && (
-                <button onClick={() => kickParticipant(participant.userId)} className="grid h-6 w-6 place-items-center rounded-full text-rose-400 hover:bg-rose-500/15" aria-label={`${participant.userName} ni xonadan chiqarish`}>
-                  <UserMinus className="h-3.5 w-3.5" />
-                </button>
+                <>
+                  <button onClick={() => muteParticipant(participant.userId, participant.isMicOn !== false)} className={`grid h-6 w-6 place-items-center rounded-full ${participant.isMicOn === false ? 'text-emerald-400 hover:bg-emerald-500/15' : 'text-amber-400 hover:bg-amber-500/15'}`} aria-label={participant.isMicOn === false ? `${participant.userName} mikrofonini qayta yoqishga ruxsat berish` : `${participant.userName} mikrofonini o‘chirish`}>
+                    {participant.isMicOn === false ? <Mic className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                  </button>
+                  <button onClick={() => kickParticipant(participant.userId)} className="grid h-6 w-6 place-items-center rounded-full text-rose-400 hover:bg-rose-500/15" aria-label={`${participant.userName} ni xonadan chiqarish`}>
+                    <UserMinus className="h-3.5 w-3.5" />
+                  </button>
+                </>
               )}
             </div>
           ))}
