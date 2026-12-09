@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { ChevronDown, LogOut, Link as LinkIcon, Mic, MicOff, Play, Search, Send, Share2, UserMinus, Volume2, VolumeX, Users } from 'lucide-react';
+import { ChevronDown, Expand, LogOut, Link as LinkIcon, Mic, MicOff, Minimize, Play, Search, Send, Share2, UserMinus, Volume2, VolumeX, Users } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import MovieSearchModal from './MovieSearchModal';
 import { useRouter } from 'next/navigation';
@@ -60,6 +60,20 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [needsPlaybackGesture, setNeedsPlaybackGesture] = useState(false);
   const [playerMuted, setPlayerMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      if (!document.fullscreenElement) {
+        const orientation = screen.orientation as ScreenOrientation & { unlock?: () => void };
+        orientation.unlock?.();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -295,6 +309,32 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
     setPlayerMuted(nextMuted);
   };
 
+  const toggleFullscreen = async () => {
+    const container = videoRef.current?.parentElement;
+    if (!container) return;
+
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        const orientation = screen.orientation as ScreenOrientation & { unlock?: () => void };
+        orientation.unlock?.();
+        return;
+      }
+
+      if (container.requestFullscreen) {
+        await container.requestFullscreen();
+      } else {
+        await (videoRef.current as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
+      }
+
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (orientation: 'landscape') => Promise<void> };
+      await orientation.lock?.('landscape');
+    } catch {
+      const video = videoRef.current as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+      video?.webkitEnterFullscreen?.();
+    }
+  };
+
   const startPlaybackGesture = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -444,6 +484,13 @@ export default function WatchRoom({ roomCode, userId, userName, userNameHandle, 
               onSeeked={() => broadcastVideo('SEEK')}
               className="h-full w-full object-contain"
             />
+            <button
+              onClick={toggleFullscreen}
+              className="absolute right-2 bottom-2 z-20 grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-black/70 text-white backdrop-blur"
+              aria-label={isFullscreen ? 'Butun ekrandan chiqish' : 'Butun ekran'}
+            >
+              {isFullscreen ? <Minimize className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+            </button>
             <button
               onClick={togglePlayerMuted}
               className="absolute left-2 bottom-2 z-20 grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-black/70 text-white backdrop-blur"
